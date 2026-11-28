@@ -1,98 +1,65 @@
-const {
-  default: makeWASocket,
-  useMultiFileAuthState,
-  DisconnectReason,
-  fetchLatestBaileysVersion,
-  makeCacheableSignalKeyStore,
-} = require("@whiskeysockets/baileys");
+const fs = require("node:fs");
+const path = require("node:path");
 
-const { Boom } = require("@hapi/boom");
+const { ConsoleLogger, createStore, WaClient } = require("zapo-js");
+const { createSqliteStore } = require("@zapo-js/store-sqlite");
 const cron = require("node-cron");
-const pino = require("pino");
 const qrcode = require("qrcode-terminal");
 const config = require("./config");
 
-// ─── Logger silencioso (menos poluição no console) ────────────────────────────
-const logger = pino({ level: "silent" });
+const logger = new ConsoleLogger("error");
 
-// ─── Variável global do socket ─────────────────────────────────────────────────
-let sock = null;
+let client = null;
+let store = null;
+let reconnectTimer = null;
 let reconectando = false;
-let agendamentosIniciados = false; // ← evita registrar os crons mais de uma vez
-
-// ══════════════════════════════════════════════════════════════════════════════
-//  FUNÇÕES UTILITÁRIAS
-// ══════════════════════════════════════════════════════════════════════════════
+let agendamentosIniciados = false;
 
 function log(msg, tipo = "INFO") {
   const agora = new Date().toLocaleString("pt-BR", {
     timeZone: config.TIMEZONE,
   });
-  const icone = { INFO: "ℹ️", OK: "✅", ERRO: "❌", AVISO: "⚠️", CRON: "⏰" }[tipo] || "•";
+  const icone =
+    { INFO: "ℹ️", OK: "✅", ERRO: "❌", AVISO: "⚠️", CRON: "⏰" }[tipo] ||
+    "•";
   console.log(`[${agora}] ${icone} ${msg}`);
 }
 
 function sleep(ms) {
-  return new Promise((r) => setTimeout(r, ms));
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-// ══════════════════════════════════════════════════════════════════════════════
-//  AÇÕES NO GRUPO
-// ══════════════════════════════════════════════════════════════════════════════
-
-/**
- * Abre o grupo: permite que todos os participantes enviem mensagens.
- * Depois envia a mensagem de abertura.
- */
 async function abrirGrupo() {
-  if (!sock) return log("Socket não disponível. Aguarde a conexão.", "ERRO");
+  if (!client) return log("Cliente não disponível. Aguarde a conexão.", "ERRO");
 
   try {
     log("Abrindo o grupo...", "CRON");
-
-    // not_announcement = todos podem enviar
-    await sock.groupSettingUpdate(config.GROUP_JID, "not_announcement");
+    await client.group.setSetting(config.GROUP_JID, "announcement", false);
     log("Grupo aberto com sucesso!", "OK");
 
     await sleep(1500);
-
-    await sock.sendMessage(config.GROUP_JID, {
-      text: config.MSG_ABERTURA,
-    });
+    await client.message.send(config.GROUP_JID, config.MSG_ABERTURA);
     log("Mensagem de abertura enviada.", "OK");
   } catch (err) {
     log(`Erro ao abrir grupo: ${err.message}`, "ERRO");
   }
 }
 
-/**
- * Fecha o grupo: apenas administradores podem enviar mensagens.
- * Depois envia a mensagem de fechamento.
- */
 async function fecharGrupo() {
-  if (!sock) return log("Socket não disponível. Aguarde a conexão.", "ERRO");
+  if (!client) return log("Cliente não disponível. Aguarde a conexão.", "ERRO");
 
   try {
     log("Fechando o grupo...", "CRON");
-
-    // announcement = somente admins podem enviar
-    await sock.groupSettingUpdate(config.GROUP_JID, "announcement");
+    await client.group.setSetting(config.GROUP_JID, "announcement", true);
     log("Grupo fechado com sucesso!", "OK");
 
     await sleep(1500);
-
-    await sock.sendMessage(config.GROUP_JID, {
-      text: config.MSG_FECHAMENTO,
-    });
+    await client.message.send(config.GROUP_JID, config.MSG_FECHAMENTO);
     log("Mensagem de fechamento enviada.", "OK");
   } catch (err) {
     log(`Erro ao fechar grupo: ${err.message}`, "ERRO");
   }
 }
-
-// ══════════════════════════════════════════════════════════════════════════════
-//  AGENDAMENTOS (CRON)
-// ══════════════════════════════════════════════════════════════════════════════
 
 function iniciarAgendamentos() {
   if (agendamentosIniciados) {
@@ -103,7 +70,6 @@ function iniciarAgendamentos() {
 
   log("Registrando agendamentos...", "INFO");
 
-  // ── Quarta-feira: abrir às 08:00 ────────────────────────────────────────────
   cron.schedule(
     "0 8 * * 3",
     () => {
@@ -113,7 +79,6 @@ function iniciarAgendamentos() {
     { timezone: config.TIMEZONE }
   );
 
-  // ── Quarta-feira: fechar às 17:00 ───────────────────────────────────────────
   cron.schedule(
     "0 17 * * 3",
     () => {
@@ -123,7 +88,6 @@ function iniciarAgendamentos() {
     { timezone: config.TIMEZONE }
   );
 
-  // ── Sábado: abrir às 08:00 ──────────────────────────────────────────────────
   cron.schedule(
     "0 8 * * 6",
     () => {
@@ -133,7 +97,6 @@ function iniciarAgendamentos() {
     { timezone: config.TIMEZONE }
   );
 
-  // ── Sábado: fechar às 12:00 ─────────────────────────────────────────────────
   cron.schedule(
     "0 12 * * 6",
     () => {
@@ -148,20 +111,17 @@ function iniciarAgendamentos() {
   log("  📅 Sábado       → Abre 08:00 | Fecha 12:00", "INFO");
 }
 
-// ══════════════════════════════════════════════════════════════════════════════
-//  LISTAR GRUPOS (helper para descobrir o GROUP_JID)
-// ══════════════════════════════════════════════════════════════════════════════
-
 async function listarGrupos() {
-  if (!sock) return;
+  if (!client) return;
+
   try {
-    const grupos = await sock.groupFetchAllParticipating();
+    const grupos = await client.group.queryAllGroups();
     console.log("\n══════════════════════════════════════");
     console.log("  GRUPOS QUE VOCÊ PARTICIPA");
     console.log("══════════════════════════════════════");
-    Object.values(grupos).forEach((g) => {
-      console.log(`  Nome : ${g.subject}`);
-      console.log(`  JID  : ${g.id}`);
+    grupos.forEach((grupo) => {
+      console.log(`  Nome : ${grupo.subject}`);
+      console.log(`  JID  : ${grupo.jid}`);
       console.log("  ──────────────────────────────────────");
     });
     console.log(
@@ -172,47 +132,36 @@ async function listarGrupos() {
   }
 }
 
-// ══════════════════════════════════════════════════════════════════════════════
-//  CONEXÃO COM WHATSAPP
-// ══════════════════════════════════════════════════════════════════════════════
+function agendarReconexao() {
+  if (reconnectTimer || reconectando) return;
 
-async function conectar() {
-  const { state, saveCreds } = await useMultiFileAuthState(config.AUTH_DIR);
-  const { version } = await fetchLatestBaileysVersion();
+  log("Tentando reconectar em 5 segundos...", "AVISO");
+  reconnectTimer = setTimeout(async () => {
+    reconnectTimer = null;
+    reconectando = true;
 
-  log(`Usando Baileys versão ${version.join(".")}`, "INFO");
+    try {
+      await client.connect();
+    } catch (err) {
+      log(`Erro ao reconectar: ${err.message}`, "ERRO");
+      reconectando = false;
+      agendarReconexao();
+    }
+  }, 5000);
+}
 
-  sock = makeWASocket({
-    version,
-    logger,
-    auth: {
-      creds: state.creds,
-      keys: makeCacheableSignalKeyStore(state.keys, logger),
-    },
-    printQRInTerminal: false,
-    browser: ["WhatsApp Bot", "Chrome", "1.0.0"],
-    syncFullHistory: false,
-    generateHighQualityLinkPreview: false,
+function configurarEventos() {
+  client.on("auth_qr", ({ qr, ttlMs }) => {
+    console.log("\n📱 Escaneie o QR Code abaixo com o WhatsApp do celular:\n");
+    qrcode.generate(qr, { small: true });
+    console.log(`\n⏳ O QR Code expira em ${Math.round(ttlMs / 1000)} segundos.\n`);
   });
 
-  // ── Credenciais salvas ───────────────────────────────────────────────────────
-  sock.ev.on("creds.update", saveCreds);
-
-  // ── Eventos de conexão ───────────────────────────────────────────────────────
-  sock.ev.on("connection.update", async (update) => {
-    const { connection, lastDisconnect, qr } = update;
-
-    if (qr) {
-      console.log("\n📱 Escaneie o QR Code abaixo com o WhatsApp do celular:\n");
-      qrcode.generate(qr, { small: true });
-      console.log("\n⏳ O QR Code expira em ~60 segundos. Se expirar, reinicie o bot.\n");
-    }
-
-    if (connection === "open") {
+  client.on("connection", async (event) => {
+    if (event.status === "open") {
       reconectando = false;
       log("Conectado ao WhatsApp com sucesso!", "OK");
 
-      // Listar grupos automaticamente se GROUP_JID não estiver configurado
       if (!config.GROUP_JID || config.GROUP_JID === "SEU_GROUP_JID_AQUI") {
         log(
           "GROUP_JID não configurado. Listando grupos disponíveis...",
@@ -224,45 +173,32 @@ async function conectar() {
         log(`Monitorando grupo: ${config.GROUP_JID}`, "INFO");
         iniciarAgendamentos();
       }
+      return;
     }
 
-    if (connection === "close") {
-      const statusCode =
-        lastDisconnect?.error instanceof Boom
-          ? lastDisconnect.error.output?.statusCode
-          : 0;
+    log(
+      `Conexão encerrada. Código: ${event.code ?? "desconhecido"} | Logout: ${event.isLogout}`,
+      "AVISO"
+    );
 
-      const deveReconectar = statusCode !== DisconnectReason.loggedOut;
-
+    if (event.isLogout) {
       log(
-        `Conexão encerrada. Código: ${statusCode} | Reconectar: ${deveReconectar}`,
-        "AVISO"
+        "Sessão encerrada (logout). Apague auth_info/zapo.sqlite e reinicie.",
+        "ERRO"
       );
-
-      if (deveReconectar && !reconectando) {
-        reconectando = true;
-        log("Tentando reconectar em 5 segundos...", "AVISO");
-        await sleep(5000);
-        conectar();
-      } else if (!deveReconectar) {
-        log(
-          "Sessão encerrada (logout). Apague a pasta 'auth_info' e reinicie.",
-          "ERRO"
-        );
-        process.exit(1);
-      }
+      process.exit(1);
     }
+
+    agendarReconexao();
   });
 
-  // ── Mensagens recebidas (comandos de administração via chat) ─────────────────
-  sock.ev.on("messages.upsert", async ({ messages }) => {
-    for (const msg of messages) {
-      if (!msg.key.fromMe) continue; // Só aceita comandos do próprio número
-      const texto =
-        msg.message?.conversation ||
-        msg.message?.extendedTextMessage?.text ||
-        "";
+  client.on("message", async (msg) => {
+    if (!msg.key.fromMe) return;
 
+    const texto =
+      msg.message?.conversation || msg.message?.extendedTextMessage?.text || "";
+
+    try {
       switch (texto.trim().toLowerCase()) {
         case "!abrir":
           log("Comando manual: abrir grupo", "INFO");
@@ -277,18 +213,47 @@ async function conectar() {
           await listarGrupos();
           break;
         case "!status":
-          await sock.sendMessage(msg.key.remoteJid, {
-            text: `✅ Bot ativo!\n📅 Próximos agendamentos:\n• Quarta: Abre 08h | Fecha 17h\n• Sábado: Abre 08h | Fecha 12h\n🆔 Grupo: ${config.GROUP_JID}`,
-          });
+          await client.message.send(
+            msg.key.remoteJid,
+            `✅ Bot ativo!\n📅 Próximos agendamentos:\n• Quarta: Abre 08h | Fecha 17h\n• Sábado: Abre 08h | Fecha 12h\n🆔 Grupo: ${config.GROUP_JID}`
+          );
           break;
       }
+    } catch (err) {
+      log(`Erro ao processar comando: ${err.message}`, "ERRO");
     }
   });
 }
 
-// ══════════════════════════════════════════════════════════════════════════════
-//  ENTRADA
-// ══════════════════════════════════════════════════════════════════════════════
+async function conectar() {
+  const authDir = path.resolve(config.AUTH_DIR);
+  fs.mkdirSync(authDir, { recursive: true });
+
+  store = createStore({
+    backends: {
+      sqlite: createSqliteStore({
+        path: path.join(authDir, "zapo.sqlite"),
+      }),
+    },
+    providers: {
+      auth: "sqlite",
+      signal: "sqlite",
+      preKey: "sqlite",
+      session: "sqlite",
+      identity: "sqlite",
+      senderKey: "sqlite",
+      appState: "sqlite",
+      privacyToken: "sqlite",
+      messages: "none",
+      threads: "none",
+      contacts: "none",
+    },
+  });
+
+  client = new WaClient({ store, sessionId: "agendador" }, logger);
+  configurarEventos();
+  await client.connect();
+}
 
 (async () => {
   console.log("╔════════════════════════════════════════╗");
@@ -307,4 +272,7 @@ async function conectar() {
   }
 
   await conectar();
-})();
+})().catch((err) => {
+  log(`Falha ao iniciar o bot: ${err.message}`, "ERRO");
+  process.exitCode = 1;
+});

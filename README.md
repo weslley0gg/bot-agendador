@@ -21,8 +21,8 @@ whatsapp-grupo-bot/
 ├── config.js      ← ⚙️ Configurações (edite aqui)
 ├── package.json
 ├── README.md
-├── auth_info/     ← Criada automaticamente (sessão WhatsApp)
-└── store.json     ← Criado automaticamente (cache)
+└── auth_info/
+    └── zapo.sqlite ← Criada automaticamente (sessão WhatsApp)
 ```
 
 ---
@@ -31,7 +31,7 @@ whatsapp-grupo-bot/
 
 ### ✅ Pré-requisitos
 
-- **Node.js 18+** instalado
+- **Node.js 20.9+** instalado
 - Conta WhatsApp que seja **administrador** do grupo alvo
 
 ---
@@ -39,7 +39,7 @@ whatsapp-grupo-bot/
 ### 🐧 Ubuntu / VPS ARM (produção)
 
 ```bash
-# 1. Instale o Node.js 20 (compatível com ARM64)
+# 1. Instale o Node.js 20.9 ou superior (compatível com ARM64)
 curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
 sudo apt-get install -y nodejs
 
@@ -158,7 +158,7 @@ pm2 stop whatsapp-bot
 Reinicie o bot com `npm start` (ou `pm2 restart whatsapp-bot`) — um novo QR será gerado.
 
 **Preciso escanear o QR toda vez?**  
-Não! A sessão é salva na pasta `auth_info/`. Só precisará escanear novamente se fizer logout ou apagar essa pasta.
+Não! A sessão zapo é salva em `auth_info/zapo.sqlite`. Na primeira execução após trocar do Baileys para o zapo, será necessário escanear um novo QR; depois, só precisará escanear novamente se fizer logout ou apagar essa sessão.
 
 **O bot precisa estar ligado sempre?**  
 Sim, para executar os agendamentos. Use PM2 na VPS para garantir disponibilidade 24/7.
@@ -175,7 +175,7 @@ Dias da semana: 0=Dom, 1=Seg, 2=Ter, 3=Qua, 4=Qui, 5=Sex, 6=Sáb
 ## 🛡️ Segurança
 
 - Nunca compartilhe a pasta `auth_info/` — ela contém sua sessão do WhatsApp
-- Adicione `auth_info/` e `store.json` ao `.gitignore` se usar Git
+- Adicione `auth_info/` ao `.gitignore` se usar Git
 
 ## 📄 Licença
 
