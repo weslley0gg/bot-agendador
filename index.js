@@ -80,35 +80,35 @@ function iniciarAgendamentos() {
   );
 
   cron.schedule(
-    "0 17 * * 3",
+    "24 17 * * 3",
     () => {
-      log("Gatilho QUARTA 17:00 — fechando grupo", "CRON");
+      log("Gatilho QUARTA 17:24 — fechando grupo", "CRON");
       fecharGrupo();
     },
     { timezone: config.TIMEZONE }
   );
 
   cron.schedule(
-    "0 8 * * 6",
+    "0 8 * * 5",
     () => {
-      log("Gatilho SÁBADO 08:00 — abrindo grupo", "CRON");
+      log("Gatilho SEXTA 08:00 — abrindo grupo", "CRON");
       abrirGrupo();
     },
     { timezone: config.TIMEZONE }
   );
 
   cron.schedule(
-    "0 12 * * 6",
+    "24 17 * * 5",
     () => {
-      log("Gatilho SÁBADO 12:00 — fechando grupo", "CRON");
+      log("Gatilho SEXTA 17:24 — fechando grupo", "CRON");
       fecharGrupo();
     },
     { timezone: config.TIMEZONE }
   );
 
   log("Agendamentos ativos:", "OK");
-  log("  📅 Quarta-feira → Abre 08:00 | Fecha 17:00", "INFO");
-  log("  📅 Sábado       → Abre 08:00 | Fecha 12:00", "INFO");
+  log("  📅 Quarta-feira → Abre 08:00 | Fecha 17:24", "INFO");
+  log("  📅 Sexta-feira  → Abre 08:00 | Fecha 17:24", "INFO");
 }
 
 async function listarGrupos() {
@@ -215,7 +215,7 @@ function configurarEventos() {
         case "!status":
           await client.message.send(
             msg.key.remoteJid,
-            `✅ Bot ativo!\n📅 Próximos agendamentos:\n• Quarta: Abre 08h | Fecha 17h\n• Sábado: Abre 08h | Fecha 12h\n🆔 Grupo: ${config.GROUP_JID}`
+            `✅ Bot ativo!\n📅 Próximos agendamentos:\n• Quarta: Abre 08:00 | Fecha 17:24\n• Sexta: Abre 08:00 | Fecha 17:24\n🆔 Grupo: ${config.GROUP_JID}`
           );
           break;
       }

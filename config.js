@@ -7,7 +7,7 @@ module.exports = {
   // ─── JID do grupo alvo ──────────────────────────────────────────────────────
   // Formato: "1234567890-1234567890@g.us"
   // Para descobrir o JID, deixe em branco, inicie o bot e envie o comando !grupos
-  GROUP_JID: "SEU_GROUP_JID_AQUI",
+  GROUP_JID: "120363333148844897@g.us",
 
   // ─── Fuso horário ───────────────────────────────────────────────────────────
   // Use o nome TZ do IANA: https://en.wikipedia.org/wiki/List_of_tz_database_time_zones

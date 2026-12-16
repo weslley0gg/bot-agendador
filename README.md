@@ -8,8 +8,8 @@ Bot Node.js que **abre e fecha automaticamente** um grupo do WhatsApp nos horár
 
 | Dia          | Abertura | Fechamento |
 |--------------|----------|------------|
-| Quarta-feira | 08:00    | 17:00      |
-| Sábado       | 08:00    | 12:00      |
+| Quarta-feira | 08:00    | 17:24      |
+| Sexta-feira  | 08:00    | 17:24      |
 
 ---
 
